@@ -234,23 +234,24 @@ const save=()=>{local();push()},mark=()=>{S.tr=Date.now();save()},keep=()=>{S.ts
 function nhan(o){const r=merge(o);if(r.got){local();if(r.run&&cur===resume||cur===home&&!sh.open){cur=null;home()}}return r}
 addEventListener('storage',e=>{if(e.key===KEY&&e.newValue)try{if(nhan(read(e.newValue)).got)push()}catch(x){}});
 
-/* Bản lưu theo tài khoản, chỉ có khi trang mở trên claude.ai. Chỉ ghi sau khi đã đọc được bản cũ. */
-const C={ref:null,ready:false,st:'local',tm:0,busy:false,again:false};
-const LOI={ok:'✓ Tiến độ đã lưu theo tài khoản của bạn.',ghi:'Đang lưu tiến độ…',wait:'Tiến độ đang lưu trên trình duyệt này, đang nối với tài khoản…',local:'✓ Tiến độ tự lưu trên trình duyệt này sau mỗi câu.',err:'Chưa lưu được theo tài khoản. Tiến độ vẫn nằm trên trình duyệt này.'};
-const note=()=>{const e=document.getElementById('lt');if(e)e.textContent=!LS&&C.st!=='ok'?'Trình duyệt này không giữ được tiến độ. Hãy vào Ngày thi và sao lưu để chép mã.':LOI[C.st]};
-function push(ms=1500){if(!C.ready)return;if(C.st==='ok')C.st='ghi';clearTimeout(C.tm);C.tm=setTimeout(send,ms)}
-async function send(){if(!C.ready)return;if(C.busy){C.again=true;return}
-C.busy=true;C.again=false;let lai=0;try{await C.ref.set({j:JSON.stringify(S)});C.st='ok'}catch(e){C.st='err';lai=e&&(e.code==='unavailable'||e.code==='resource_exhausted')?2e4:0}
-C.busy=false;if(C.again)push();else if(lai)push(lai);note()}
-async function cloud(){const c=window.claude;if(!c||!c.use)return;C.st='wait';note();
-try{const [db,user]=await Promise.all([c.use('db'),c.use('user')]),id=db&&user?await user.id():null;
-if(!id){C.st='local';note();return}
-C.ref=db.doc('data/users/'+id+'/tien-do');
-C.ref.onSnapshot(s=>{if(s.metadata.hasPendingWrites)return;const chac=!s.metadata.fromCache;if(!s.exists&&!chac)return;
-let o;try{o=s.exists?read(s.data().j):blank()}catch(e){C.ready=false;C.st='err';note();return}
-if(chac&&!C.ready){C.ready=true;C.st='ok'}
-if(nhan(o).have)push();note()},()=>{C.ready=false;C.st='err';note()})}
-catch(e){C.ready=false;C.st='local';note()}}
+/* Đồng bộ giữa mọi thiết bị bằng mã cá nhân ngắn. Máy chủ lưu bản tiến độ theo mã. */
+const C={code:(()=>{try{return localStorage.getItem('ccdsync')||''}catch(e){return ''}})(),ready:false,st:'local',tm:0,busy:false,again:false};
+const LOI={ok:'✓ Tiến độ đã lưu và đồng bộ trên mọi thiết bị.',ghi:'Đang đồng bộ tiến độ…',wait:'Đang nối máy chủ đồng bộ…',local:'✓ Tiến độ tự lưu trên trình duyệt này.',err:'Chưa đồng bộ được. Tiến độ vẫn lưu trên trình duyệt này.'};
+const note=()=>{const e=document.getElementById('lt');if(e)e.textContent=!LS&&C.st!=='ok'?'Trình duyệt này không giữ được tiến độ. Hãy vào Ngày thi và sao lưu để chép mã.':C.code?LOI[C.st]:LOI.local};
+function push(ms=1500){if(!C.ready||!C.code)return;clearTimeout(C.tm);C.tm=setTimeout(send,ms)}
+async function send(){if(!C.ready||!C.code)return;if(C.busy){C.again=true;return}
+C.busy=true;C.again=false;C.st='ghi';note();
+try{
+  const r=await fetch('/api/sync/'+encodeURIComponent(C.code));
+  if(r.ok){const remote=await r.text();if(remote&&remote!=='{}'){try{nhan(read(remote))}catch(e){}}}
+  const w=await fetch('/api/sync/'+encodeURIComponent(C.code),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(S)});
+  if(!w.ok)throw Error('sync');
+  C.st='ok';
+}catch(e){C.st='err'}
+C.busy=false;if(C.again)push();note()}
+async function cloud(){C.st=C.code?'wait':'local';note();if(!C.code)return;
+C.ready=true;await send();setInterval(()=>send(),15000)}
+async function taoMaSync(){C.st='wait';note();try{const r=await fetch('/api/sync/create',{method:'POST'});if(!r.ok)throw Error('create');const d=await r.json();C.code=d.code;C.ready=true;try{localStorage.setItem('ccdsync',C.code)}catch(e){}await send();return C.code}catch(e){C.st='err';note();return ''}}
 
 const day=d=>Math.floor((d.getTime()-d.getTimezoneOffset()*6e4)/864e5);
 const today=()=>day(new Date());
@@ -420,7 +421,13 @@ const o=(id,nhan,type,val,f)=>{const l=el('label',nhan);l.htmlFor=id;const i=el(
 o('x','Ngày thi','date',S.exam,x=>S.exam=x);
 o('nd','Số câu mới mỗi ngày (bỏ trống: không giới hạn, học được hết câu)','number',S.nd||'',x=>S.nd=so(x));
 o('mn','Số phút thi thử (bỏ trống: 1 phút mỗi câu)','number',S.min||'',x=>S.min=so(x));
-el('h3','Sao lưu tiến độ');el('small','Mã này chuyển được tiến độ sang máy khác hoặc giữa trang web và tệp HTML. Khôi phục sẽ gộp với tiến độ đang có, câu nào làm sau thì giữ câu đó.');
+el('h3','Đồng bộ trên mọi thiết bị');el('small','Tạo mã trên thiết bị A, nhập cùng mã trên thiết bị B để hai thiết bị tự lưu và cập nhật tiến độ.');
+const sync=el('input',undefined,'w');sync.id='syncCode';sync.placeholder=C.code?'Mã đồng bộ: '+C.code:'Mã đồng bộ, ví dụ 4K7M2P';sync.setAttribute('aria-label','Mã đồng bộ');
+const sm=el('small');sm.setAttribute('role','status');
+el('button',C.code?'Tạo mã đồng bộ mới':'Tạo mã đồng bộ','w').onclick=async()=>{const code=await taoMaSync();if(code){sync.value=code;sm.textContent='Mã đồng bộ: '+code+' - nhập mã này trên thiết bị khác.'}};
+el('button','Kết nối mã này','w').onclick=async()=>{const code=sync.value.trim().toUpperCase();if(!/^[A-Z2-9]{6}$/i.test(code)){sm.textContent='Mã đồng bộ gồm 6 ký tự.';return}C.code=code.toUpperCase();C.ready=true;try{localStorage.setItem('ccdsync',C.code)}catch(e){}await send();sm.textContent=C.st==='ok'?'Đã kết nối và đồng bộ mã '+C.code:C.st==='err'?'Không kết nối được mã này':'Đang đồng bộ…'};
+if(C.code)sync.value=C.code;
+el('h3','Sao lưu thủ công');el('small','Mã dài này chuyển toàn bộ tiến độ sang máy khác hoặc tệp HTML. Khôi phục sẽ gộp với tiến độ đang có, câu nào làm sau thì giữ câu đó.');
 const a=el('textarea',undefined,'w');a.id='ma';a.setAttribute('aria-label','Mã sao lưu');const m=el('small');m.setAttribute('role','status');
 el('button','Tạo mã và chép','w').onclick=()=>{a.value=JSON.stringify(S);a.select();const tay=()=>{m.textContent='Hãy tự chép đoạn mã trong ô trên rồi cất vào ghi chú.'};try{navigator.clipboard.writeText(a.value).then(()=>{m.textContent='Đã chép mã. Hãy dán vào ghi chú để cất.'},tay)}catch(e){tay()}};
 el('button','Khôi phục từ mã đã dán','w').onclick=()=>{try{const o=read(a.value.trim());merge(o);save();home()}catch(e){m.textContent='Mã không hợp lệ hoặc không phải của trang này.'}};if(TEP)tepTienDo(m)}
